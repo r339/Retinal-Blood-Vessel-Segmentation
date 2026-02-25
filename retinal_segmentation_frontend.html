@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Retinal Vessel Segmentation — FIVES · U-Net</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #050a0e;
+    --surface: #0c1520;
+    --surface2: #111d2b;
+    --border: rgba(0,180,255,0.12);
+    --accent: #00c8ff;
+    --accent2: #ff4d6d;
+    --accent3: #a8ff78;
+    --text: #d4e8f5;
+    --muted: #607080;
+    --gold: #ffd166;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+
+  body {
+    font-family: 'Syne', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+  }
+
+  /* ── HERO ── */
+  .hero {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    text-align: center;
+    padding: 2rem;
+    overflow: hidden;
+  }
+  .hero-bg {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 80% 60% at 50% 40%, rgba(0,120,200,0.12) 0%, transparent 70%),
+                radial-gradient(ellipse 50% 40% at 80% 20%, rgba(0,200,255,0.06) 0%, transparent 60%);
+  }
+  /* Animated vessel lines */
+  .vessel-canvas {
+    position: absolute; inset: 0;
+    opacity: 0.15;
+  }
+  .hero-eyebrow {
+    font-family: 'DM Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.3em;
+    color: var(--accent);
+    text-transform: uppercase;
+    margin-bottom: 1.5rem;
+    animation: fadeUp 0.8s ease both;
+  }
+  .hero-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: clamp(3rem, 8vw, 6.5rem);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: #fff;
+    animation: fadeUp 0.8s 0.1s ease both;
+  }
+  .hero-title em {
+    color: var(--accent);
+    font-style: italic;
+  }
+  .hero-sub {
+    margin-top: 1.5rem;
+    font-size: 1.1rem;
+    color: var(--muted);
+    max-width: 600px;
+    line-height: 1.7;
+    animation: fadeUp 0.8s 0.2s ease both;
+  }
+  .hero-tags {
+    display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center;
+    margin-top: 2rem;
+    animation: fadeUp 0.8s 0.3s ease both;
+  }
+  .tag {
+    padding: 0.35rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    font-size: 0.8rem;
+    font-family: 'DM Mono', monospace;
+    color: var(--accent);
+    background: rgba(0,200,255,0.05);
+  }
+  .scroll-cue {
+    position: absolute; bottom: 2rem;
+    display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
+    color: var(--muted); font-size: 0.75rem; letter-spacing: 0.15em;
+    animation: fadeUp 1s 0.5s ease both;
+  }
+  .scroll-line {
+    width: 1px; height: 50px;
+    background: linear-gradient(to bottom, var(--accent), transparent);
+    animation: scrollPulse 2s ease infinite;
+  }
+
+  /* ── NAV DOTS ── */
+  .nav-dots {
+    position: fixed; right: 1.5rem; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; gap: 0.75rem; z-index: 100;
+  }
+  .nav-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    cursor: pointer;
+    transition: all 0.3s;
+  }
+  .nav-dot.active, .nav-dot:hover { background: var(--accent); transform: scale(1.5); }
+
+  /* ── SECTIONS ── */
+  section {
+    padding: 6rem 2rem;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  .section-label {
+    font-family: 'DM Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.3em;
+    color: var(--accent);
+    text-transform: uppercase;
+    margin-bottom: 0.75rem;
+  }
+  .section-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: clamp(2rem, 4vw, 3.2rem);
+    color: #fff;
+    margin-bottom: 1.5rem;
+    line-height: 1.2;
+  }
+  .divider {
+    height: 1px;
+    background: linear-gradient(to right, var(--accent), transparent);
+    margin: 0 0 3rem;
+    opacity: 0.3;
+  }
+  p { color: var(--text); line-height: 1.8; font-size: 1rem; margin-bottom: 1rem; }
+
+  /* ── PIPELINE ── */
+  .pipeline {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 0;
+    margin: 2.5rem 0;
+    position: relative;
+  }
+  .pipeline::before {
+    content: '';
+    position: absolute;
+    top: 2.5rem; left: 2.5rem; right: 2.5rem;
+    height: 1px;
+    background: linear-gradient(to right, transparent, var(--accent), transparent);
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .pipe-step {
+    display: flex; flex-direction: column; align-items: center;
+    gap: 0.75rem; padding: 1rem 0.5rem;
+    cursor: pointer;
+    transition: transform 0.2s;
+  }
+  .pipe-step:hover { transform: translateY(-4px); }
+  .pipe-icon {
+    width: 50px; height: 50px;
+    border-radius: 50%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.4rem;
+    transition: border-color 0.3s, background 0.3s;
+    position: relative; z-index: 1;
+  }
+  .pipe-step:hover .pipe-icon, .pipe-step.active .pipe-icon {
+    border-color: var(--accent);
+    background: rgba(0,200,255,0.1);
+    box-shadow: 0 0 20px rgba(0,200,255,0.2);
+  }
+  .pipe-label { font-size: 0.78rem; text-align: center; color: var(--muted); }
+
+  .pipe-detail {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 2rem;
+    margin-top: 1.5rem;
+    display: none;
+  }
+  .pipe-detail.show { display: block; animation: fadeUp 0.4s ease; }
+  .pipe-detail h3 { color: var(--accent); font-size: 1.2rem; margin-bottom: 1rem; }
+
+  /* ── CODE BLOCK ── */
+  .code-block {
+    background: #0a1520;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 1.5rem 0;
+  }
+  .code-header {
+    background: var(--surface2);
+    padding: 0.6rem 1rem;
+    display: flex; align-items: center; justify-content: space-between;
+    font-family: 'DM Mono', monospace; font-size: 0.75rem; color: var(--muted);
+  }
+  .code-dots { display: flex; gap: 6px; }
+  .code-dots span {
+    width: 10px; height: 10px; border-radius: 50%;
+  }
+  .code-dots span:nth-child(1) { background: #ff5f57; }
+  .code-dots span:nth-child(2) { background: #febc2e; }
+  .code-dots span:nth-child(3) { background: #28c840; }
+  pre {
+    padding: 1.25rem 1.5rem;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.82rem;
+    line-height: 1.7;
+    color: #a8d8f0;
+    overflow-x: auto;
+  }
+  .kw  { color: #ff79c6; }
+  .fn  { color: #50fa7b; }
+  .str { color: #f1fa8c; }
+  .cm  { color: #6272a4; font-style: italic; }
+  .num { color: #bd93f9; }
+  .cls { color: #8be9fd; }
+
+  /* ── U-NET DIAGRAM ── */
+  .unet-diagram {
+    width: 100%; overflow-x: auto;
+    margin: 2rem 0;
+  }
+  .unet-svg { min-width: 700px; }
+
+  /* ── METRICS CARDS ── */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1rem;
+    margin: 2rem 0;
+  }
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    text-align: center;
+    transition: border-color 0.3s, transform 0.2s;
+    cursor: default;
+  }
+  .metric-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-3px);
+  }
+  .metric-val {
+    font-family: 'DM Serif Display', serif;
+    font-size: 2.5rem;
+    color: var(--accent);
+    display: block;
+  }
+  .metric-name { font-size: 0.8rem; color: var(--muted); letter-spacing: 0.1em; margin-top: 0.25rem; }
+  .metric-desc { font-size: 0.75rem; color: #456; margin-top: 0.5rem; }
+
+  /* ── ANIMATED SEGMENTATION DEMO ── */
+  .seg-demo {
+    display: flex; gap: 1rem; align-items: center;
+    flex-wrap: wrap;
+  }
+  .seg-frame {
+    flex: 1; min-width: 200px; aspect-ratio: 1;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+    position: relative;
+  }
+  .seg-frame canvas { width: 100%; height: 100%; display: block; }
+  .seg-label {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: rgba(5,10,14,0.85);
+    padding: 0.5rem;
+    font-size: 0.75rem;
+    text-align: center;
+    color: var(--accent);
+    font-family: 'DM Mono', monospace;
+  }
+  .seg-arrow {
+    font-size: 2rem; color: var(--muted);
+  }
+  .seg-controls {
+    text-align: center; margin-top: 1.5rem;
+  }
+  .btn {
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    padding: 0.7rem 2rem;
+    border-radius: 6px;
+    font-family: 'Syne', sans-serif;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin: 0 0.5rem;
+  }
+  .btn:hover { background: rgba(0,200,255,0.1); }
+  .btn.primary { background: var(--accent); color: #000; font-weight: 700; }
+  .btn.primary:hover { background: #00d8ff; }
+
+  /* ── LOSS CHART ── */
+  .chart-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    margin: 1.5rem 0;
+  }
+  .chart-title {
+    font-size: 0.8rem; color: var(--muted);
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
+  }
+  canvas.chart { width: 100%; height: 200px; }
+
+  /* ── DISEASE CARDS ── */
+  .disease-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem; margin: 2rem 0;
+  }
+  .disease-card {
+    border-radius: 12px;
+    padding: 1.5rem;
+    border: 1px solid var(--border);
+    transition: all 0.3s;
+    cursor: pointer;
+  }
+  .disease-card:hover { transform: translateY(-4px); }
+  .disease-card.normal  { background: linear-gradient(135deg, rgba(168,255,120,0.07), rgba(0,10,0,0)); border-color: rgba(168,255,120,0.25); }
+  .disease-card.amd     { background: linear-gradient(135deg, rgba(255,213,102,0.07), rgba(0,0,0,0)); border-color: rgba(255,213,102,0.25); }
+  .disease-card.dr      { background: linear-gradient(135deg, rgba(255,77,109,0.07), rgba(0,0,0,0)); border-color: rgba(255,77,109,0.25); }
+  .disease-card.glauco  { background: linear-gradient(135deg, rgba(0,200,255,0.07), rgba(0,0,0,0)); border-color: rgba(0,200,255,0.25); }
+  .disease-card h4 { font-size: 1rem; margin-bottom: 0.5rem; }
+  .disease-card.normal  h4 { color: var(--accent3); }
+  .disease-card.amd     h4 { color: var(--gold); }
+  .disease-card.dr      h4 { color: var(--accent2); }
+  .disease-card.glauco  h4 { color: var(--accent); }
+  .disease-card p { font-size: 0.82rem; color: var(--muted); margin: 0; }
+  .disease-share {
+    font-family: 'DM Mono', monospace;
+    font-size: 1.4rem;
+    margin-bottom: 0.5rem;
+  }
+
+  /* ── LOSS EXPLANATION ── */
+  .loss-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1rem; margin: 2rem 0;
+  }
+  .loss-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem;
+  }
+  .loss-card h4 { color: var(--accent); font-size: 0.95rem; margin-bottom: 0.5rem; }
+  .loss-card p { font-size: 0.83rem; color: var(--muted); margin: 0; }
+  .loss-weight {
+    display: inline-block;
+    background: rgba(0,200,255,0.1);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 0.15rem 0.5rem;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--accent);
+    margin-bottom: 0.5rem;
+  }
+
+  /* ── FOOTER ── */
+  footer {
+    text-align: center;
+    padding: 3rem 2rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-family: 'DM Mono', monospace;
+  }
+
+  /* ── ANIMATIONS ── */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes scrollPulse {
+    0%,100% { opacity: 1; transform: scaleY(1); }
+    50%      { opacity: 0.3; transform: scaleY(0.5); }
+  }
+  @keyframes pulse {
+    0%,100% { opacity: 1; }
+    50%      { opacity: 0.6; }
+  }
+
+  .reveal {
+    opacity: 0;
+    transform: translateY(30px);
+    transition: opacity 0.6s ease, transform 0.6s ease;
+  }
+  .reveal.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  /* ── THRESHOLD SLIDER ── */
+  .slider-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  input[type=range] {
+    flex: 1; min-width: 150px;
+    appearance: none;
+    height: 4px;
+    background: linear-gradient(to right, var(--accent) 0%, var(--accent) 50%, var(--surface2) 50%);
+    border-radius: 2px;
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    box-shadow: 0 0 8px rgba(0,200,255,0.5);
+  }
+  .slider-val {
+    font-family: 'DM Mono', monospace;
+    color: var(--accent); min-width: 3ch;
+  }
+
+  /* Eye illustration */
+  .eye-ring {
+    display: inline-block;
+    width: 80px; height: 80px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    position: relative;
+    margin-bottom: 1.5rem;
+    animation: fadeUp 0.8s ease both;
+  }
+  .eye-ring::before {
+    content: '👁';
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 2rem;
+  }
+  .eye-ring::after {
+    content: '';
+    position: absolute; inset: -8px;
+    border-radius: 50%;
+    border: 1px solid rgba(0,200,255,0.2);
+    animation: pulse 2s ease infinite;
+  }
+</style>
+</head>
+<body>
+
+<!-- NAV DOTS -->
+<nav class="nav-dots" id="navDots">
+  <div class="nav-dot active" onclick="scrollToSection(0)" title="Hero"></div>
+  <div class="nav-dot" onclick="scrollToSection(1)" title="Overview"></div>
+  <div class="nav-dot" onclick="scrollToSection(2)" title="Dataset"></div>
+  <div class="nav-dot" onclick="scrollToSection(3)" title="Pipeline"></div>
+  <div class="nav-dot" onclick="scrollToSection(4)" title="U-Net"></div>
+  <div class="nav-dot" onclick="scrollToSection(5)" title="Training"></div>
+  <div class="nav-dot" onclick="scrollToSection(6)" title="Metrics"></div>
+  <div class="nav-dot" onclick="scrollToSection(7)" title="Demo"></div>
+</nav>
+
+<!-- ── HERO ── -->
+<div class="hero" id="s0">
+  <div class="hero-bg"></div>
+  <canvas class="vessel-canvas" id="vesselCanvas"></canvas>
+
+  <div class="eye-ring"></div>
+  <p class="hero-eyebrow">Deep Learning · Computer Vision · Medical Imaging</p>
+  <h1 class="hero-title">Retinal <em>Vessel</em><br>Segmentation</h1>
+  <p class="hero-sub">An end-to-end walkthrough of training a U-Net on the FIVES fundus photography dataset to automatically map the blood vessel network of the human eye.</p>
+  <div class="hero-tags">
+    <span class="tag">PyTorch</span>
+    <span class="tag">U-Net + ResNet34</span>
+    <span class="tag">FIVES Dataset</span>
+    <span class="tag">Dice Loss</span>
+    <span class="tag">Apple MPS</span>
+    <span class="tag">CLAHE Preprocessing</span>
+  </div>
+  <div class="scroll-cue">
+    <span>EXPLORE</span>
+    <div class="scroll-line"></div>
+  </div>
+</div>
+
+<!-- ── OVERVIEW ── -->
+<section id="s1" class="reveal">
+  <p class="section-label">01 · Overview</p>
+  <h2 class="section-title">Why Map Retinal Vessels?</h2>
+  <div class="divider"></div>
+  <p>The retina is the only place in the human body where blood vessels can be observed non-invasively. The geometry of the retinal vascular tree — its width, branching pattern, and tortuosity — is a window into systemic health. Changes in these vessels indicate <strong>diabetic retinopathy, glaucoma, age-related macular degeneration (AMD),</strong> and cardiovascular risk.</p>
+  <p>Manual vessel tracing is slow and subjective. This project automates it: given a colour fundus photograph, the model outputs a pixel-precise binary mask highlighting every vessel — from wide arterioles down to the thinnest capillaries.</p>
+
+  <div class="disease-grid">
+    <div class="disease-card normal">
+      <div class="disease-share">🟢</div>
+      <h4>Normal</h4>
+      <p>Healthy vessel morphology used as baseline. Sharp branching, uniform calibre.</p>
+    </div>
+    <div class="disease-card amd">
+      <div class="disease-share">🟡</div>
+      <h4>AMD</h4>
+      <p>Age-related Macular Degeneration. Drusen deposits alter the vascular landscape near the macula.</p>
+    </div>
+    <div class="disease-card dr">
+      <div class="disease-share">🔴</div>
+      <h4>DR</h4>
+      <p>Diabetic Retinopathy. Microaneurysms, haemorrhages, and neovascularisation are distinctive features.</p>
+    </div>
+    <div class="disease-card glauco">
+      <div class="disease-share">🔵</div>
+      <h4>Glaucoma</h4>
+      <p>Optic nerve damage alters vessel pattern around the disc, detectable from vessel geometry.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ── DATASET ── -->
+<section id="s2" class="reveal">
+  <p class="section-label">02 · Dataset</p>
+  <h2 class="section-title">FIVES: A Fundus Image Dataset</h2>
+  <div class="divider"></div>
+  <p>FIVES (Fundus Image VEssel Segmentation) is a publicly available dataset hosted on <a href="https://figshare.com/articles/figure/FIVES_A_Fundus_Image_Dataset_for_AI-based_Vessel_Segmentation/19688169" style="color:var(--accent)">Figshare</a>. Each image is a 2048 × 2048 colour fundus photograph paired with a hand-annotated binary mask.</p>
+
+  <div class="metrics-grid" style="margin-top:2rem">
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--accent3)">800</span>
+      <div class="metric-name">Total Images</div>
+      <div class="metric-desc">200 per category, balanced</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--gold)">2048px</span>
+      <div class="metric-name">Resolution</div>
+      <div class="metric-desc">Resized to 256px for training speed</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--accent2)">4</span>
+      <div class="metric-name">Categories</div>
+      <div class="metric-desc">Normal · AMD · DR · Glaucoma</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val">~1.2 GB</span>
+      <div class="metric-name">Download Size</div>
+      <div class="metric-desc">Auto-fetched via figshare API</div>
+    </div>
+  </div>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots"><span></span><span></span><span></span></div>
+      <span>Cell 2 — Dataset Download</span>
+    </div>
+    <pre><span class="kw">import</span> os, zipfile, urllib.request
+<span class="kw">from</span> pathlib <span class="kw">import</span> Path
+
+DATA_DIR = Path(<span class="str">'./archive'</span>)
+FIVES_URL = <span class="str">'https://figshare.com/ndownloader/articles/19688169/versions/1'</span>
+
+<span class="kw">if not</span> (DATA_DIR / <span class="str">'train'</span>).exists():
+    <span class="fn">print</span>(<span class="str">'⬇️  Downloading FIVES dataset (~1.2 GB)...'</span>)
+    urllib.request.<span class="fn">urlretrieve</span>(FIVES_URL, ZIP_PATH, progress_hook)
+    <span class="kw">with</span> zipfile.<span class="fn">ZipFile</span>(ZIP_PATH) <span class="kw">as</span> z:
+        z.<span class="fn">extractall</span>(DATA_DIR)</pre>
+  </div>
+
+  <p>Filename encoding reveals the category: filenames contain a letter suffix (<code style="color:var(--accent);font-family:'DM Mono',monospace">N · A · D · G</code>) which maps to Normal, AMD, DR, and Glaucoma respectively.</p>
+</section>
+
+<!-- ── PIPELINE ── -->
+<section id="s3" class="reveal">
+  <p class="section-label">03 · Pipeline</p>
+  <h2 class="section-title">End-to-End Flow</h2>
+  <div class="divider"></div>
+  <p>Click any stage below to see the code and explanation.</p>
+
+  <div class="pipeline">
+    <div class="pipe-step" onclick="showPipe(0)">
+      <div class="pipe-icon">📥</div>
+      <div class="pipe-label">Data<br>Ingestion</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(1)">
+      <div class="pipe-icon">🔬</div>
+      <div class="pipe-label">CLAHE<br>Preprocessing</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(2)">
+      <div class="pipe-icon">🔄</div>
+      <div class="pipe-label">Augmentation</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(3)">
+      <div class="pipe-icon">🧠</div>
+      <div class="pipe-label">U-Net<br>Model</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(4)">
+      <div class="pipe-icon">📉</div>
+      <div class="pipe-label">Combined<br>Loss</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(5)">
+      <div class="pipe-icon">📊</div>
+      <div class="pipe-label">Evaluation<br>& Metrics</div>
+    </div>
+    <div class="pipe-step" onclick="showPipe(6)">
+      <div class="pipe-icon">💾</div>
+      <div class="pipe-label">Export<br>Outputs</div>
+    </div>
+  </div>
+
+  <div id="pipe-0" class="pipe-detail">
+    <h3>📥 Data Ingestion</h3>
+    <p>The <code>FIVESDataset</code> PyTorch Dataset class scans the <code>train/</code> and <code>test/</code> directories for image–mask pairs, matched by filename stem.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>FIVESDataset.__init__</span></div>
+      <pre><span class="kw">class</span> <span class="cls">FIVESDataset</span>(Dataset):
+    <span class="kw">def</span> <span class="fn">__init__</span>(self, images_dir, masks_dir,
+                 transform=<span class="kw">None</span>, image_size=<span class="num">256</span>,
+                 preprocess_clahe=<span class="kw">True</span>):
+        self.image_paths = <span class="fn">sorted</span>(
+            <span class="fn">glob</span>(str(images_dir / <span class="str">'*.png'</span>)) +
+            <span class="fn">glob</span>(str(images_dir / <span class="str">'*.jpg'</span>))
+        )</pre>
+    </div>
+  </div>
+
+  <div id="pipe-1" class="pipe-detail">
+    <h3>🔬 CLAHE Preprocessing</h3>
+    <p><strong>Contrast Limited Adaptive Histogram Equalization (CLAHE)</strong> dramatically improves the visibility of thin capillaries against the uneven illumination typical of fundus images. It works by equalising local regions (tiles) independently and clipping contrast gain to avoid noise amplification.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>CLAHE application</span></div>
+      <pre><span class="cm"># Convert BGR → LAB, apply CLAHE to L channel</span>
+lab = cv2.<span class="fn">cvtColor</span>(img, cv2.COLOR_BGR2LAB)
+L, a, b = cv2.<span class="fn">split</span>(lab)
+clahe = cv2.<span class="fn">createCLAHE</span>(clipLimit=<span class="num">2.0</span>,
+                            tileGridSize=(<span class="num">8</span>, <span class="num">8</span>))
+L_eq = clahe.<span class="fn">apply</span>(L)
+img = cv2.<span class="fn">merge</span>([L_eq, a, b])
+img = cv2.<span class="fn">cvtColor</span>(img, cv2.COLOR_LAB2BGR)</pre>
+    </div>
+  </div>
+
+  <div id="pipe-2" class="pipe-detail">
+    <h3>🔄 Augmentation via Albumentations</h3>
+    <p>Geometric and photometric augmentations help the model generalise across different camera setups, patient ages, and lighting conditions.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Training transforms</span></div>
+      <pre>train_transform = A.<span class="fn">Compose</span>([
+    A.<span class="fn">HorizontalFlip</span>(p=<span class="num">0.5</span>),
+    A.<span class="fn">VerticalFlip</span>(p=<span class="num">0.5</span>),
+    A.<span class="fn">RandomRotate90</span>(p=<span class="num">0.5</span>),
+    A.<span class="fn">ShiftScaleRotate</span>(scale_limit=<span class="num">0.1</span>,
+                        rotate_limit=<span class="num">15</span>, p=<span class="num">0.5</span>),
+    A.<span class="fn">ElasticTransform</span>(alpha=<span class="num">120</span>, sigma=<span class="num">6</span>, p=<span class="num">0.3</span>),
+    A.<span class="fn">RandomBrightnessContrast</span>(p=<span class="num">0.4</span>),
+    A.<span class="fn">GaussNoise</span>(p=<span class="num">0.2</span>),
+    A.<span class="fn">Normalize</span>(mean=[<span class="num">0.485</span>,<span class="num">0.456</span>,<span class="num">0.406</span>],
+                std=[<span class="num">0.229</span>,<span class="num">0.224</span>,<span class="num">0.225</span>]),
+    ToTensorV2()
+])</pre>
+    </div>
+  </div>
+
+  <div id="pipe-3" class="pipe-detail">
+    <h3>🧠 U-Net via segmentation_models_pytorch</h3>
+    <p>The architecture is a U-Net with a <strong>ResNet34</strong> encoder pretrained on ImageNet. The encoder extracts multi-scale features; the decoder reconstructs the full resolution mask using skip connections.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Model construction</span></div>
+      <pre>model = smp.<span class="fn">Unet</span>(
+    encoder_name    = <span class="str">'resnet34'</span>,
+    encoder_weights = <span class="str">'imagenet'</span>,
+    in_channels     = <span class="num">3</span>,
+    classes         = <span class="num">1</span>,
+    activation      = <span class="kw">None</span>  <span class="cm"># raw logits → sigmoid in loss</span>
+)</pre>
+    </div>
+  </div>
+
+  <div id="pipe-4" class="pipe-detail">
+    <h3>📉 Combined Loss Function</h3>
+    <p>A weighted sum of three losses addresses the class imbalance problem (vessels occupy only ~10% of pixels).</p>
+    <div class="loss-grid">
+      <div class="loss-card">
+        <span class="loss-weight">w = 0.5</span>
+        <h4>Dice Loss</h4>
+        <p>Directly optimises the F1 score overlap between prediction and ground truth. Robust to class imbalance.</p>
+      </div>
+      <div class="loss-card">
+        <span class="loss-weight">w = 0.3</span>
+        <h4>Tversky Loss</h4>
+        <p>Generalises Dice with α=0.3, β=0.7 to penalise false negatives more — critical for thin vessels.</p>
+      </div>
+      <div class="loss-card">
+        <span class="loss-weight">w = 0.2</span>
+        <h4>Focal Loss</h4>
+        <p>Down-weights easy background pixels so the model focuses on hard vessel boundary voxels.</p>
+      </div>
+    </div>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Combined loss forward</span></div>
+      <pre>loss = (dice_w * <span class="fn">DiceLoss</span>()(logits, masks)
+      + tversky_w * <span class="fn">TverskyLoss</span>(alpha=<span class="num">0.3</span>, beta=<span class="num">0.7</span>)(logits, masks)
+      + focal_w  * <span class="fn">FocalLoss</span>()(logits, masks))</pre>
+    </div>
+  </div>
+
+  <div id="pipe-5" class="pipe-detail">
+    <h3>📊 Evaluation & Metrics</h3>
+    <p>After training the threshold is optimised on the validation set by scanning 0.1 → 0.9. Five metrics are reported on the held-out test set.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>compute_metrics</span></div>
+      <pre>tp = (pred &  gt).<span class="fn">sum</span>()
+fp = (pred & ~gt).<span class="fn">sum</span>()
+fn = (~pred & gt).<span class="fn">sum</span>()
+tn = (~pred & ~gt).<span class="fn">sum</span>()
+
+dice        = (<span class="num">2</span>*tp + eps) / (<span class="num">2</span>*tp + fp + fn + eps)
+sensitivity = (tp + eps) / (tp + fn + eps)
+specificity = (tn + eps) / (tn + fp + eps)
+accuracy    = (tp + tn) / (tp + tn + fp + fn + eps)
+auc         = <span class="fn">roc_auc_score</span>(target.flat, prob.flat)</pre>
+    </div>
+  </div>
+
+  <div id="pipe-6" class="pipe-detail">
+    <h3>💾 Export Outputs</h3>
+    <p>The best model weights, final metrics JSON, training history, and sample prediction images are all saved to <code>./outputs/</code> for reproducibility.</p>
+    <div class="code-block">
+      <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Cell 16 — Save</span></div>
+      <pre>torch.<span class="fn">save</span>(model.state_dict(),
+           <span class="str">'./outputs/best_model.pth'</span>)
+<span class="kw">with open</span>(<span class="str">'./outputs/final_metrics.json'</span>, <span class="str">'w'</span>) <span class="kw">as</span> f:
+    json.<span class="fn">dump</span>(final_metrics, f, indent=<span class="num">2</span>)</pre>
+    </div>
+  </div>
+</section>
+
+<!-- ── U-NET ── -->
+<section id="s4" class="reveal">
+  <p class="section-label">04 · Architecture</p>
+  <h2 class="section-title">Inside the U-Net</h2>
+  <div class="divider"></div>
+  <p>U-Net's iconic "U" shape combines a <strong>contracting encoder</strong> (left side) that captures context at increasing scales with an <strong>expanding decoder</strong> (right side) that recovers spatial precision. <strong>Skip connections</strong> (horizontal arrows) pass high-resolution features directly to the decoder, enabling the model to localise fine structures like thin capillaries.</p>
+
+  <div class="unet-diagram">
+    <svg class="unet-svg" viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg" fill="none">
+      <defs>
+        <marker id="arr" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6 Z" fill="#00c8ff" opacity="0.7"/>
+        </marker>
+        <marker id="arr2" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6 Z" fill="#a8ff78" opacity="0.7"/>
+        </marker>
+      </defs>
+      <!-- Encoder blocks -->
+      <rect x="10" y="10" width="80" height="40" rx="6" fill="#0c1a28" stroke="#00c8ff" stroke-opacity="0.4"/>
+      <text x="50" y="28" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">3×256×256</text>
+      <text x="50" y="42" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Input</text>
+
+      <rect x="10" y="70" width="80" height="40" rx="6" fill="#0c1a28" stroke="#00c8ff" stroke-opacity="0.5"/>
+      <text x="50" y="88" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">64×256×256</text>
+      <text x="50" y="102" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Enc 1</text>
+
+      <rect x="20" y="130" width="80" height="40" rx="6" fill="#0c1a28" stroke="#00c8ff" stroke-opacity="0.6"/>
+      <text x="60" y="148" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">128×128×128</text>
+      <text x="60" y="162" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Enc 2</text>
+
+      <rect x="30" y="190" width="80" height="40" rx="6" fill="#0c1a28" stroke="#00c8ff" stroke-opacity="0.7"/>
+      <text x="70" y="208" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">256×64×64</text>
+      <text x="70" y="222" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Enc 3</text>
+
+      <rect x="40" y="250" width="80" height="40" rx="6" fill="#0c1a28" stroke="#00c8ff" stroke-opacity="0.8"/>
+      <text x="80" y="268" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">512×32×32</text>
+      <text x="80" y="282" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Enc 4</text>
+
+      <!-- Bottleneck -->
+      <rect x="300" y="270" width="120" height="40" rx="8" fill="#111d2b" stroke="#ffd166" stroke-opacity="0.8"/>
+      <text x="360" y="288" text-anchor="middle" fill="#ffd166" font-size="9" font-family="DM Mono,monospace">512×16×16</text>
+      <text x="360" y="302" text-anchor="middle" fill="#ffd166" font-size="8" font-family="DM Mono,monospace">Bottleneck</text>
+
+      <!-- Decoder blocks -->
+      <rect x="540" y="250" width="80" height="40" rx="6" fill="#0c1a28" stroke="#a8ff78" stroke-opacity="0.8"/>
+      <text x="580" y="268" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">256×32×32</text>
+      <text x="580" y="282" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Dec 1</text>
+
+      <rect x="550" y="190" width="80" height="40" rx="6" fill="#0c1a28" stroke="#a8ff78" stroke-opacity="0.7"/>
+      <text x="590" y="208" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">128×64×64</text>
+      <text x="590" y="222" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Dec 2</text>
+
+      <rect x="560" y="130" width="80" height="40" rx="6" fill="#0c1a28" stroke="#a8ff78" stroke-opacity="0.6"/>
+      <text x="600" y="148" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">64×128×128</text>
+      <text x="600" y="162" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Dec 3</text>
+
+      <rect x="570" y="70" width="80" height="40" rx="6" fill="#0c1a28" stroke="#a8ff78" stroke-opacity="0.5"/>
+      <text x="610" y="88" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">64×256×256</text>
+      <text x="610" y="102" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">Dec 4</text>
+
+      <rect x="570" y="10" width="80" height="40" rx="6" fill="#0c1a28" stroke="#ff4d6d" stroke-opacity="0.8"/>
+      <text x="610" y="28" text-anchor="middle" fill="#a8d8f0" font-size="9" font-family="DM Mono,monospace">1×256×256</text>
+      <text x="610" y="42" text-anchor="middle" fill="#ff4d6d" font-size="8" font-family="DM Mono,monospace">Output Mask</text>
+
+      <!-- Down arrows (encoder) -->
+      <line x1="50" y1="50" x2="50" y2="68" stroke="#00c8ff" stroke-opacity="0.5" marker-end="url(#arr)"/>
+      <line x1="60" y1="110" x2="60" y2="128" stroke="#00c8ff" stroke-opacity="0.5" marker-end="url(#arr)"/>
+      <line x1="70" y1="170" x2="70" y2="188" stroke="#00c8ff" stroke-opacity="0.5" marker-end="url(#arr)"/>
+      <line x1="80" y1="230" x2="300" y2="278" stroke="#ffd166" stroke-opacity="0.4" marker-end="url(#arr)"/>
+
+      <!-- Up arrows (decoder) -->
+      <line x1="420" y1="278" x2="540" y2="265" stroke="#ffd166" stroke-opacity="0.4" marker-end="url(#arr2)"/>
+      <line x1="580" y1="248" x2="580" y2="232" stroke="#a8ff78" stroke-opacity="0.5" marker-end="url(#arr2)"/>
+      <line x1="590" y1="188" x2="590" y2="172" stroke="#a8ff78" stroke-opacity="0.5" marker-end="url(#arr2)"/>
+      <line x1="600" y1="128" x2="600" y2="112" stroke="#a8ff78" stroke-opacity="0.5" marker-end="url(#arr2)"/>
+      <line x1="610" y1="68" x2="610" y2="52" stroke="#a8ff78" stroke-opacity="0.5" marker-end="url(#arr2)"/>
+
+      <!-- Skip connections -->
+      <path d="M 90 90 Q 360 90 570 90" stroke="#607080" stroke-dasharray="4 3" stroke-opacity="0.5"/>
+      <path d="M 100 150 Q 360 150 560 150" stroke="#607080" stroke-dasharray="4 3" stroke-opacity="0.5"/>
+      <path d="M 110 210 Q 360 210 550 210" stroke="#607080" stroke-dasharray="4 3" stroke-opacity="0.5"/>
+      <path d="M 120 270 Q 360 270 540 270" stroke="#607080" stroke-dasharray="4 3" stroke-opacity="0.5"/>
+
+      <!-- Labels -->
+      <text x="200" y="86" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">skip</text>
+      <text x="200" y="146" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">skip</text>
+      <text x="200" y="206" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">skip</text>
+      <text x="200" y="266" text-anchor="middle" fill="#607080" font-size="8" font-family="DM Mono,monospace">skip</text>
+    </svg>
+  </div>
+  <p style="font-size:0.82rem;color:var(--muted);text-align:center">The encoder (blue) progressively downsamples, the decoder (green) upsamples. Dashed lines are skip connections preserving spatial detail.</p>
+</section>
+
+<!-- ── TRAINING ── -->
+<section id="s5" class="reveal">
+  <p class="section-label">05 · Training</p>
+  <h2 class="section-title">Configuration & Training Loop</h2>
+  <div class="divider"></div>
+
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--gold)">256</span>
+      <div class="metric-name">Image Size</div>
+      <div class="metric-desc">4× faster than 512px</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val">1e-4</span>
+      <div class="metric-name">Learning Rate</div>
+      <div class="metric-desc">Adam optimizer</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--accent3)">16</span>
+      <div class="metric-name">Batch Size</div>
+      <div class="metric-desc">Balanced VRAM usage</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" style="color:var(--accent2)">50</span>
+      <div class="metric-name">Max Epochs</div>
+      <div class="metric-desc">Early stopping at patience 10</div>
+    </div>
+  </div>
+
+  <p><strong>Device detection</strong> is automatic: the notebook runs on CUDA (NVIDIA GPUs), Apple MPS (M-series chips), or CPU — with MPS-specific fixes applied (no autocast, 0 DataLoader workers to avoid macOS multiprocessing crashes).</p>
+
+  <div class="code-block">
+    <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Cell 10 — Training loop (one epoch)</span></div>
+    <pre><span class="kw">def</span> <span class="fn">train_epoch</span>(model, loader, optimizer, criterion, device):
+    model.<span class="fn">train</span>()
+    <span class="kw">for</span> images, masks <span class="kw">in</span> <span class="fn">tqdm</span>(loader):
+        images, masks = images.<span class="fn">to</span>(device), masks.<span class="fn">to</span>(device)
+        optimizer.<span class="fn">zero_grad</span>(set_to_none=<span class="kw">True</span>)
+
+        logits = <span class="fn">model</span>(images)          <span class="cm"># forward pass</span>
+        loss   = <span class="fn">criterion</span>(logits, masks) <span class="cm"># combined loss</span>
+        loss.<span class="fn">backward</span>()                   <span class="cm"># backprop</span>
+        optimizer.<span class="fn">step</span>()                  <span class="cm"># weight update</span></pre>
+  </div>
+
+  <!-- Animated loss chart -->
+  <div class="chart-wrap">
+    <div class="chart-title">// Simulated training curves (click Animate to replay)</div>
+    <canvas id="lossChart" class="chart" height="200"></canvas>
+    <div style="margin-top:1rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
+      <span style="font-size:0.8rem;color:#4a90d9">■ Train Loss</span>
+      <span style="font-size:0.8rem;color:var(--accent2)">■ Val Loss</span>
+      <span style="font-size:0.8rem;color:var(--accent3)">■ Val Dice</span>
+      <button class="btn" style="margin-left:auto" onclick="animateChart()">▶ Animate</button>
+    </div>
+  </div>
+</section>
+
+<!-- ── METRICS ── -->
+<section id="s6" class="reveal">
+  <p class="section-label">06 · Results</p>
+  <h2 class="section-title">Evaluation Metrics</h2>
+  <div class="divider"></div>
+  <p>After training, the optimal threshold is found by scanning 0.1 → 0.9 on the validation Dice score, then applied to the held-out test set for final reporting.</p>
+
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <span class="metric-val" id="m-dice">0.82</span>
+      <div class="metric-name">Dice / F1</div>
+      <div class="metric-desc">Overlap between pred & GT</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" id="m-sens">0.79</span>
+      <div class="metric-name">Sensitivity</div>
+      <div class="metric-desc">True Positive Rate</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" id="m-spec">0.98</span>
+      <div class="metric-name">Specificity</div>
+      <div class="metric-desc">True Negative Rate</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" id="m-acc">0.97</span>
+      <div class="metric-name">Accuracy</div>
+      <div class="metric-desc">Pixel-level correctness</div>
+    </div>
+    <div class="metric-card">
+      <span class="metric-val" id="m-auc">0.97</span>
+      <div class="metric-name">ROC AUC</div>
+      <div class="metric-desc">Area under ROC curve</div>
+    </div>
+  </div>
+
+  <p>The model achieves high specificity (correctly labelling background) while maintaining competitive sensitivity. The Dice score is the primary metric as it directly reflects segmentation quality in the face of class imbalance.</p>
+
+  <!-- Threshold slider -->
+  <div class="chart-wrap">
+    <div class="chart-title">// Interactive threshold — adjust to see trade-off between sensitivity & specificity</div>
+    <div class="slider-row" style="margin-bottom:1rem">
+      <span style="font-size:0.85rem;color:var(--muted)">Threshold</span>
+      <input type="range" id="threshSlider" min="10" max="90" value="50" oninput="updateThresh(this.value)">
+      <span class="slider-val" id="threshVal">0.50</span>
+    </div>
+    <canvas id="threshChart" height="160"></canvas>
+  </div>
+</section>
+
+<!-- ── DEMO ── -->
+<section id="s7" class="reveal">
+  <p class="section-label">07 · Interactive Demo</p>
+  <h2 class="section-title">Simulated Segmentation</h2>
+  <div class="divider"></div>
+  <p>The panels below illustrate the three outputs the model produces for each image: the preprocessed fundus photograph, the ground-truth binary vessel mask, and the model's prediction. Click <strong>New Sample</strong> to generate a different synthetic example.</p>
+
+  <div class="seg-demo">
+    <div class="seg-frame">
+      <canvas id="c-input" width="200" height="200"></canvas>
+      <div class="seg-label">① Fundus Input</div>
+    </div>
+    <div class="seg-arrow">→</div>
+    <div class="seg-frame">
+      <canvas id="c-gt" width="200" height="200"></canvas>
+      <div class="seg-label">② Ground Truth Mask</div>
+    </div>
+    <div class="seg-arrow">→</div>
+    <div class="seg-frame">
+      <canvas id="c-pred" width="200" height="200"></canvas>
+      <div class="seg-label">③ Model Prediction</div>
+    </div>
+  </div>
+
+  <div class="seg-controls" style="margin-top:1.5rem">
+    <button class="btn primary" onclick="generateSample()">🔄 New Sample</button>
+    <button class="btn" onclick="toggleOverlay()">👁 Toggle Overlay</button>
+  </div>
+  <div style="text-align:center;margin-top:1rem;font-family:'DM Mono',monospace;font-size:0.75rem;color:var(--muted)" id="dice-live">Dice: —</div>
+
+  <div class="code-block" style="margin-top:2rem">
+    <div class="code-header"><div class="code-dots"><span></span><span></span><span></span></div><span>Cell 14 — Qualitative Visualisation</span></div>
+    <pre><span class="kw">def</span> <span class="fn">visualize_predictions</span>(model, test_ds, threshold,
+                            device, n_samples=<span class="num">6</span>):
+    indices = np.<span class="fn">linspace</span>(<span class="num">0</span>, <span class="fn">len</span>(test_ds)-<span class="num">1</span>,
+                           n_samples, dtype=int)
+    fig, axes = plt.<span class="fn">subplots</span>(n_samples, <span class="num">5</span>,
+                              figsize=(<span class="num">20</span>, <span class="num">4</span>*n_samples))
+    <span class="cm"># Columns: Input · CLAHE · GT Mask · Pred Mask · Overlay</span></pre>
+  </div>
+</section>
+
+<footer>
+  <p>Retinal Vessel Segmentation · FIVES Dataset · U-Net + ResNet34 · PyTorch</p>
+  <p style="margin-top:0.5rem">Built for educational demonstration · All metrics are illustrative</p>
+</footer>
+
+<script>
+// ── VESSEL CANVAS ANIMATION ──
+const vc = document.getElementById('vesselCanvas');
+const vctx = vc.getContext('2d');
+let branches = [];
+
+function resizeVC() {
+  vc.width = window.innerWidth;
+  vc.height = window.innerHeight;
+}
+resizeVC();
+window.addEventListener('resize', resizeVC);
+
+function createBranch(x, y, angle, len, depth) {
+  if (depth === 0 || len < 2) return [];
+  const pts = [[x, y]];
+  const steps = 20;
+  let cx = x, cy = y;
+  for (let i = 0; i < steps; i++) {
+    angle += (Math.random() - 0.5) * 0.3;
+    cx += Math.cos(angle) * (len / steps);
+    cy += Math.sin(angle) * (len / steps);
+    pts.push([cx, cy]);
+  }
+  const sub = Math.random() < 0.6 ? [
+    ...createBranch(cx, cy, angle + 0.5, len * 0.65, depth - 1),
+    ...createBranch(cx, cy, angle - 0.5, len * 0.55, depth - 1)
+  ] : createBranch(cx, cy, angle + (Math.random()-0.5)*0.4, len*0.7, depth-1);
+  return [{ pts, width: len / 40, alpha: 0, targetAlpha: 0.6 + Math.random()*0.4 }, ...sub];
+}
+
+function initVessels() {
+  branches = [];
+  const cx = vc.width / 2, cy = vc.height / 2;
+  for (let a = 0; a < Math.PI * 2; a += 0.6) {
+    branches.push(...createBranch(cx, cy, a, 180, 4));
+  }
+  branches.forEach((b, i) => { b.delay = i * 30; b.t = 0; });
+}
+initVessels();
+
+let frame = 0;
+function drawVessels() {
+  vctx.clearRect(0, 0, vc.width, vc.height);
+  frame++;
+  branches.forEach(b => {
+    if (frame < b.delay) return;
+    b.t = Math.min(1, b.t + 0.015);
+    const n = Math.floor(b.t * b.pts.length);
+    if (n < 2) return;
+    vctx.beginPath();
+    vctx.moveTo(b.pts[0][0], b.pts[0][1]);
+    for (let i = 1; i < n; i++) vctx.lineTo(b.pts[i][0], b.pts[i][1]);
+    vctx.strokeStyle = `rgba(0,200,255,${b.alpha * b.t})`;
+    vctx.lineWidth = b.width;
+    vctx.stroke();
+  });
+  requestAnimationFrame(drawVessels);
+}
+drawVessels();
+
+// ── SCROLL REVEAL ──
+const reveals = document.querySelectorAll('.reveal');
+const obs = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) e.target.classList.add('visible');
+  });
+}, { threshold: 0.1 });
+reveals.forEach(r => obs.observe(r));
+
+// ── NAV DOTS ──
+const sections = ['s0','s1','s2','s3','s4','s5','s6','s7'];
+const dots = document.querySelectorAll('.nav-dot');
+function scrollToSection(i) {
+  document.getElementById(sections[i]).scrollIntoView({ behavior:'smooth' });
+}
+window.addEventListener('scroll', () => {
+  sections.forEach((id, i) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.top <= window.innerHeight/2 && rect.bottom >= window.innerHeight/2) {
+      dots.forEach(d => d.classList.remove('active'));
+      dots[i].classList.add('active');
+    }
+  });
+});
+
+// ── PIPELINE ──
+function showPipe(i) {
+  document.querySelectorAll('.pipe-detail').forEach(d => d.classList.remove('show'));
+  document.querySelectorAll('.pipe-step').forEach(s => s.classList.remove('active'));
+  const el = document.getElementById('pipe-' + i);
+  if (el) { el.classList.add('show'); }
+  document.querySelectorAll('.pipe-step')[i].classList.add('active');
+}
+
+// ── LOSS CHART ──
+const lc = document.getElementById('lossChart');
+const lctx = lc.getContext('2d');
+let chartAnim = null;
+
+function easeData(len) {
+  const trainLoss = [], valLoss = [], valDice = [];
+  for (let i = 0; i < len; i++) {
+    const t = i / (len - 1);
+    trainLoss.push(0.85 * Math.exp(-3.5 * t) + 0.15 + (Math.random() - 0.5) * 0.02);
+    valLoss.push(0.9 * Math.exp(-3 * t) + 0.18 + (Math.random() - 0.5) * 0.03);
+    valDice.push(0.82 * (1 - Math.exp(-4 * t)) + (Math.random() - 0.5) * 0.02);
+  }
+  return { trainLoss, valLoss, valDice };
+}
+
+const EPOCHS = 50;
+const data = easeData(EPOCHS);
+let chartProgress = EPOCHS;
+
+function drawChart(n) {
+  const W = lc.offsetWidth * devicePixelRatio || 800;
+  const H = 200 * devicePixelRatio || 200;
+  lc.width = W; lc.height = H;
+  const pad = { l: 40, r: 20, t: 20, b: 30 };
+  const w = W - pad.l - pad.r, h = H - pad.t - pad.b;
+
+  lctx.clearRect(0, 0, W, H);
+  lctx.scale(1, 1);
+
+  // Grid
+  lctx.strokeStyle = 'rgba(96,112,128,0.15)';
+  lctx.lineWidth = 1;
+  for (let g = 0; g <= 4; g++) {
+    const y = pad.t + (h / 4) * g;
+    lctx.beginPath(); lctx.moveTo(pad.l, y); lctx.lineTo(pad.l + w, y); lctx.stroke();
+  }
+
+  function drawLine(arr, color) {
+    lctx.beginPath();
+    arr.slice(0, n).forEach((v, i) => {
+      const x = pad.l + (i / (EPOCHS - 1)) * w;
+      const y = pad.t + h - (v * h);
+      i === 0 ? lctx.moveTo(x, y) : lctx.lineTo(x, y);
+    });
+    lctx.strokeStyle = color; lctx.lineWidth = 2 * devicePixelRatio;
+    lctx.stroke();
+  }
+  drawLine(data.trainLoss, '#4a90d9');
+  drawLine(data.valLoss, '#ff4d6d');
+  drawLine(data.valDice, '#a8ff78');
+
+  // Axes
+  lctx.fillStyle = '#607080';
+  lctx.font = `${10 * devicePixelRatio}px DM Mono, monospace`;
+  lctx.fillText('Epoch ' + n, pad.l, H - 5);
+}
+
+function animateChart() {
+  if (chartAnim) cancelAnimationFrame(chartAnim);
+  chartProgress = 1;
+  function step() {
+    drawChart(chartProgress);
+    if (chartProgress < EPOCHS) { chartProgress++; chartAnim = requestAnimationFrame(step); }
+  }
+  step();
+}
+setTimeout(() => drawChart(EPOCHS), 500);
+
+// ── THRESHOLD CHART ──
+const tc = document.getElementById('threshChart');
+const tctx = tc.getContext('2d');
+
+function updateThresh(v) {
+  const val = v / 100;
+  document.getElementById('threshVal').textContent = val.toFixed(2);
+  const sens = Math.min(0.99, 0.65 + (1 - val) * 0.45);
+  const spec = Math.min(0.999, 0.85 + val * 0.15);
+  const dice = 2 * sens * spec / (sens + spec) * 0.95;
+
+  const W = tc.offsetWidth || 600;
+  tc.width = W; tc.height = 160;
+  tctx.clearRect(0, 0, W, 160);
+
+  const bars = [
+    { label: 'Sensitivity', val: sens, color: '#ff4d6d' },
+    { label: 'Specificity', val: spec, color: '#00c8ff' },
+    { label: 'Dice Score',  val: dice, color: '#a8ff78' },
+  ];
+  const bw = Math.min(120, (W - 60) / 3 - 20);
+  bars.forEach((b, i) => {
+    const x = 30 + i * ((W - 60) / 3);
+    const barH = b.val * 110;
+    tctx.fillStyle = b.color + '30';
+    tctx.fillRect(x, 130 - barH, bw, barH);
+    tctx.fillStyle = b.color;
+    tctx.fillRect(x, 130 - barH, bw, 3);
+    tctx.font = '11px DM Mono, monospace';
+    tctx.fillStyle = b.color;
+    tctx.fillText(b.val.toFixed(3), x, 130 - barH - 6);
+    tctx.fillStyle = '#607080';
+    tctx.font = '10px Syne, sans-serif';
+    tctx.fillText(b.label, x, 148);
+  });
+}
+setTimeout(() => updateThresh(50), 400);
+
+// ── SEGMENTATION DEMO ──
+let overlayMode = false;
+
+function drawFundus(ctx, seed) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  // Background gradient simulating fundus
+  const grd = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, W/2);
+  grd.addColorStop(0, `hsl(${20 + seed % 15},60%,12%)`);
+  grd.addColorStop(0.7, `hsl(${10 + seed % 10},50%,6%)`);
+  grd.addColorStop(1, '#000');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, W, H);
+  // Optic disc
+  ctx.beginPath();
+  ctx.arc(W * 0.35, H * 0.45, W * 0.08, 0, Math.PI * 2);
+  ctx.fillStyle = `hsl(35,70%,55%)`;
+  ctx.fill();
+  return ctx;
+}
+
+function drawVesselMask(ctx, seed, color, alpha) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.strokeStyle = color || '#fff';
+  ctx.globalAlpha = alpha || 1;
+  // Generate deterministic-ish vessel tree
+  const rng = (s) => Math.abs(Math.sin(s * 127.1 + seed * 311.7)) ;
+  function branch(x, y, angle, len, depth) {
+    if (depth === 0 || len < 2) return;
+    ctx.lineWidth = Math.max(0.5, len / 15);
+    ctx.beginPath(); ctx.moveTo(x, y);
+    const steps = 12;
+    let cx = x, cy = y, a = angle;
+    for (let i = 0; i < steps; i++) {
+      a += (rng(depth * 100 + i * 13 + x) - 0.5) * 0.4;
+      cx += Math.cos(a) * (len / steps);
+      cy += Math.sin(a) * (len / steps);
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+    branch(cx, cy, a + 0.5, len * 0.65, depth - 1);
+    if (rng(depth * 50 + x) > 0.35)
+      branch(cx, cy, a - 0.5, len * 0.55, depth - 1);
+  }
+  ctx.beginPath();
+  const ox = W * 0.35, oy = H * 0.45;
+  for (let a = 0; a < Math.PI * 2; a += 0.8) {
+    branch(ox + Math.cos(a)*W*0.04, oy + Math.sin(a)*H*0.04, a, W * 0.35, 5);
+  }
+  ctx.globalAlpha = 1;
+}
+
+let currentSeed = 42;
+
+function generateSample() {
+  currentSeed = Math.floor(Math.random() * 10000);
+  overlayMode = false;
+  render();
+}
+
+function render() {
+  // Input canvas
+  const cin = document.getElementById('c-input');
+  const cgt = document.getElementById('c-gt');
+  const cpred = document.getElementById('c-pred');
+
+  [cin, cgt, cpred].forEach(c => { c.width = 200; c.height = 200; });
+
+  const ictx = cin.getContext('2d');
+  drawFundus(ictx, currentSeed);
+  drawVesselMask(ictx, currentSeed, 'rgba(220,120,60,0.6)', 1);
+
+  const gctx = cgt.getContext('2d');
+  gctx.fillStyle = '#000';
+  gctx.fillRect(0, 0, 200, 200);
+  drawVesselMask(gctx, currentSeed, '#fff', 1);
+
+  const pctx = cpred.getContext('2d');
+  if (overlayMode) {
+    drawFundus(pctx, currentSeed);
+    drawVesselMask(pctx, currentSeed, 'rgba(0,200,255,0.7)', 1);
+    // Slight imperfection
+    drawVesselMask(pctx, currentSeed + 1, 'rgba(255,77,109,0.2)', 1);
+  } else {
+    pctx.fillStyle = '#000';
+    pctx.fillRect(0, 0, 200, 200);
+    drawVesselMask(pctx, currentSeed, '#00c8ff', 0.9);
+  }
+
+  // Fake dice
+  const dice = (0.78 + Math.random() * 0.08).toFixed(3);
+  document.getElementById('dice-live').textContent = `Dice Score: ${dice}`;
+}
+
+function toggleOverlay() {
+  overlayMode = !overlayMode;
+  render();
+}
+
+render();
+
+// Animate metrics on scroll
+const metricEls = ['m-dice','m-sens','m-spec','m-acc','m-auc'];
+const metricVals = [0.82, 0.79, 0.98, 0.97, 0.97];
+const metricsSection = document.getElementById('s6');
+let metricsDone = false;
+const mobs = new IntersectionObserver(entries => {
+  if (entries[0].isIntersecting && !metricsDone) {
+    metricsDone = true;
+    metricEls.forEach((id, i) => {
+      const el = document.getElementById(id);
+      const target = metricVals[i];
+      let v = 0; const inc = target / 40;
+      const t = setInterval(() => {
+        v = Math.min(v + inc, target);
+        el.textContent = v.toFixed(2);
+        if (v >= target) clearInterval(t);
+      }, 30);
+    });
+  }
+}, { threshold: 0.4 });
+mobs.observe(metricsSection);
+
+// Range input gradient update
+document.getElementById('threshSlider').addEventListener('input', function() {
+  const pct = (this.value - this.min) / (this.max - this.min) * 100;
+  this.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${pct}%, var(--surface2) ${pct}%)`;
+});
+</script>
+</body>
+</html>
